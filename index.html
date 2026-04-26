@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comic Universe</title>
+
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Bangers&display=swap');
+
+body{
+margin:0;
+font-family:'Bangers';
+background:radial-gradient(circle at top,#0b1220,#000);
+color:white;
+}
+
+.nav{
+display:flex;
+background:#000;
+border-bottom:2px solid #00ff99;
+}
+
+.nav button{
+flex:1;
+padding:14px;
+background:none;
+border:none;
+color:#777;
+font-family:'Bangers';
+}
+
+.nav button.active{
+color:#00ff99;
+}
+
+.screen{display:none;padding:15px;}
+.screen.active{display:block;}
+
+h2{letter-spacing:2px;}
+
+.card{
+background:#111;
+border:1px solid #00ff99;
+border-radius:14px;
+padding:12px;
+margin:10px 0;
+cursor:pointer;
+transition:0.2s;
+}
+
+.card:hover{
+transform:scale(1.02);
+box-shadow:0 0 20px #00ff99;
+}
+
+input{
+width:100%;
+padding:10px;
+margin:5px 0;
+background:#111;
+color:white;
+border:none;
+border-radius:10px;
+font-family:'Bangers';
+}
+
+button{
+padding:6px 10px;
+margin:5px;
+border:none;
+border-radius:10px;
+cursor:pointer;
+font-family:'Bangers';
+}
+
+.likeBtn{background:#222;color:white;}
+.addBtn{background:#00ff99;color:black;}
+
+/* OVERLAY */
+.overlay{
+position:fixed;
+top:0;
+left:0;
+width:100%;
+height:100%;
+background:rgba(0,0,0,0.85);
+display:none;
+justify-content:center;
+align-items:center;
+}
+
+.overlay.active{display:flex;}
+
+.detail{
+background:#111;
+padding:20px;
+border-radius:20px;
+border:2px solid #00ff99;
+width:90%;
+max-width:400px;
+}
+
+/* LIKE ANIMATION */
+.like-anim{
+animation:pop 0.3s ease;
+}
+
+@keyframes pop{
+0%{transform:scale(1);}
+50%{transform:scale(1.25);}
+100%{transform:scale(1);}
+}
+
+/* EDITOR */
+#editor{display:none;}
+
+</style>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+
+</head>
+
+<body>
+
+<div class="nav">
+<button onclick="show('home',this)" class="active">Home</button>
+<button onclick="show('collection',this)">Collection</button>
+<button onclick="show('profile',this)">Profil</button>
+</div>
+
+<div id="home" class="screen active">
+<input id="search" placeholder="Suche..." oninput="render()">
+<div id="feed"></div>
+</div>
+
+<div id="collection" class="screen">
+<h2>Sammlung</h2>
+<div id="collectionList"></div>
+</div>
+
+<div id="profile" class="screen">
+
+<button id="loginBtn" onclick="login()">Login</button>
+<button id="logoutBtn" onclick="logout()" style="display:none;">Logout</button>
+
+<p id="status">Offline</p>
+
+<div id="editor">
+<input id="title" placeholder="Titel">
+<input id="author" placeholder="Autor">
+<button onclick="addComic()">Add Comic</button>
+</div>
+
+</div>
+
+<!-- DETAIL -->
+<div id="overlay" class="overlay" onclick="closeDetail()">
+<div class="detail" id="detailBox" onclick="event.stopPropagation()"></div>
+</div>
+
+<script>
+
+/* FIREBASE */
+const firebaseConfig={
+apiKey:"AIzaSyD7...",
+authDomain:"comic-tracker-11dce.firebaseapp.com",
+projectId:"comic-tracker-11dce"
+};
+
+firebase.initializeApp(firebaseConfig);
+
+const db=firebase.firestore();
+const auth=firebase.auth();
+
+let user=null;
+let comics=[];
+let collection=[];
+
+/* NAV */
+function show(id,btn){
+document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
+document.getElementById(id).classList.add("active");
+
+document.querySelectorAll(".nav button").forEach(b=>b.classList.remove("active"));
+btn.classList.add("active");
+}
+
+/* AUTH */
+auth.onAuthStateChanged(u=>{
+user=u;
+updateUI();
+load();
+loadCollection();
+});
+
+function login(){
+auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+}
+
+function logout(){
+auth.signOut();
+}
+
+/* UI */
+function updateUI(){
+loginBtn.style.display=user?"none":"block";
+logoutBtn.style.display=user?"block":"none";
+status.innerText=user?"Logged in":"Offline";
+
+editor.style.display=user?"block":"none";
+}
+
+/* ADD COMIC */
+function addComic(){
+if(!user)return;
+
+db.collection("comics").add({
+title:title.value,
+author:author.value,
+likes:0,
+likedBy:[]
+}).then(load);
+}
+
+/* LOAD */
+function load(){
+db.collection("comics").get().then(s=>{
+comics=[];
+s.forEach(d=>comics.push({id:d.id,...d.data()}));
+render();
+});
+}
+
+/* COLLECTION */
+function addToCollection(c){
+if(!user)return;
+
+db.collection("users")
+.doc(user.uid)
+.collection("collection")
+.doc(c.id)
+.set(c)
+.then(loadCollection);
+}
+
+function loadCollection(){
+if(!user)return;
+
+db.collection("users")
+.doc(user.uid)
+.collection("collection")
+.get()
+.then(s=>{
+collection=[];
+s.forEach(d=>collection.push({id:d.id,...d.data()}));
+render();
+});
+}
+
+/* LIKE */
+function toggleLike(c){
+if(!user)return;
+
+const ref=db.collection("comics").doc(c.id);
+
+ref.get().then(doc=>{
+let data=doc.data();
+
+let likes=data.likes||0;
+let likedBy=data.likedBy||[];
+
+let uid=user.uid;
+
+if(likedBy.includes(uid)){
+likedBy=likedBy.filter(u=>u!==uid);
+likes--;
+}else{
+likedBy.push(uid);
+likes++;
+}
+
+ref.update({likes,likedBy}).then(load);
+});
+}
+
+/* DETAIL */
+function openDetail(c){
+overlay.classList.add("active");
+
+detailBox.innerHTML=`
+<h3>${c.title}</h3>
+<p>${c.author}</p>
+<p>❤️ ${c.likes||0}</p>
+
+<button class="likeBtn" onclick="toggleLike(${JSON.stringify(c).replace(/"/g,'&quot;')})">
+Like
+</button>
+`;
+}
+
+function closeDetail(){
+overlay.classList.remove("active");
+}
+
+/* FILTER */
+function filter(){
+return comics.filter(c=>
+(c.title||"").toLowerCase().includes(search.value.toLowerCase())
+);
+}
+
+/* RENDER */
+function render(){
+
+feed.innerHTML=filter().map(c=>`
+<div class="card" onclick='openDetail(${JSON.stringify(c).replace(/"/g,'&quot;')})'>
+
+<div>${c.title}</div>
+<div>${c.author||""}</div>
+
+<button class="addBtn" onclick='event.stopPropagation();addToCollection(${JSON.stringify(c).replace(/"/g,'&quot;')})'>
++ Collection
+</button>
+
+<button class="likeBtn" onclick='event.stopPropagation();toggleLike(${JSON.stringify(c).replace(/"/g,'&quot;')})'>
+❤️ ${c.likes||0}
+</button>
+
+</div>
+`).join("");
+
+collectionList.innerHTML=collection.map(c=>`
+<div class="card">${c.title}</div>
+`).join("");
+}
+
+load();
+
+</script>
+
+</body>
+</html>
